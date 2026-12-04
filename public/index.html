@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<style>
+body{font-family:sans-serif;margin:0;display:flex;height:100vh}
+#side{width:200px;border-right:1px solid #ccc;padding:10px}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#log{flex:1;overflow:auto;padding:10px;list-style:none;margin:0}
+#bar{display:flex;gap:6px;padding:10px;border-top:1px solid #ccc}
+#msg{flex:1}
+.sys{color:#888;font-style:italic}
+#hs{margin:10px;border:1px solid #ccc;padding:6px}
+#hsText{max-height:180px;overflow:auto;font-size:12px;margin:6px 0 0}
+#state{font-weight:bold}
+</style>
+</head>
+<body>
+<div id="side">
+  <div>State: <span id="state">CONNECTING</span></div>
+  <div>Latency: <span id="lat">-</span></div>
+  <button id="ping">Ping</button>
+  <hr>
+  <b>Online (<span id="count">0</span>)</b>
+  <ul id="users"></ul>
+</div>
+<div id="main">
+  <details id="hs">
+    <summary>Handshake (HTTP Upgrade)</summary>
+    <pre id="hsText">Waiting...</pre>
+  </details>
+  <ul id="log"></ul>
+  <div id="bar">
+    <input id="msg" placeholder="Type a message">
+    <button id="send">Send</button>
+  </div>
+</div>
+<script>
+const name = prompt("Your name?") || "Guest";
+const proto = location.protocol === "https:" ? "wss://" : "ws://";
+const ws = new WebSocket(proto + location.host);
+const log = document.getElementById("log");
+const msgInput = document.getElementById("msg");
+const stateEl = document.getElementById("state");
+const STATES = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
+
+function updateState() { stateEl.textContent = STATES[ws.readyState]; }
+setInterval(updateState, 300);
+
+function doPing() {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "ping", t: performance.now() }));
+}
+document.getElementById("ping").onclick = doPing;
+setInterval(doPing, 5000);
+
+ws.onopen = () => {
+  updateState();
+  ws.send(JSON.stringify({ type: "join", name }));
+  doPing();
+};
+ws.onclose = updateState;
+ws.onerror = updateState;
+
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.type === "users") {
+    document.getElementById("count").textContent = m.users.length;
+    const ul = document.getElementById("users");
+    ul.innerHTML = "";
+    m.users.forEach((u) => {
+      const li = document.createElement("li");
+      li.textContent = u;
+      ul.appendChild(li);
+    });
+    //the interface will show the handshake message only once, when the user joins the chat, and will not update it again when other users join or leave
+  } else if (m.type === "handshake") {
+    document.getElementById("hsText").textContent =
+      "— Client Request —\n" + m.request.join("\n") +
+      "\n\n— Server Response —\n" + m.response.join("\n");
+  } else if (m.type === "pong") {
+    document.getElementById("lat").textContent =
+      Math.round(performance.now() - m.t) + " ms";
+  } else {
+    const li = document.createElement("li");
+    li.textContent = m.type === "chat" ? m.name + ": " + m.text : m.text;
+    if (m.type === "system") li.className = "sys";
+    log.appendChild(li);
+    log.scrollTop = log.scrollHeight;
+  }
+};
+
+function send() {
+  const text = msgInput.value.trim();
+  if (!text || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "chat", text }));
+  msgInput.value = "";
+}
+document.getElementById("send").onclick = send;
+msgInput.onkeydown = (e) => { if (e.key === "Enter") send(); };
+</script>
+</body>
+</html>
